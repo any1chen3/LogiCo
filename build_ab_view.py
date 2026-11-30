@@ -3,6 +3,10 @@ import json
 import ab_comparison_dashboard as d
 out=d.ROOT/'ab_comparison_view'
 out.mkdir(exist_ok=True)
+if (d.ROOT/'saved_results/occurrence_union_ab/metrics.csv').exists():
+    from build_union_ab_view import main
+    main()
+    raise SystemExit(0)
 all_data={}
 for c in d.CATS:
     target=out/c

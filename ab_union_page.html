@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>五类图片 · A/B 定位对比</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:24px;max-width:1380px;background:#f4f6f8;color:#192b38;font:16px/1.45 system-ui,"Microsoft YaHei",sans-serif}
+h1{font-size:28px}h2{font-size:20px;margin:10px 0}p,small,figcaption{color:#425865}
+section{background:white;border-radius:10px;padding:16px;margin:14px 0}
+label{display:inline-block;margin:3px 12px 5px 0}input,select{font:inherit;padding:4px;max-width:100%}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.reference{grid-template-columns:repeat(2,minmax(0,1fr));max-width:680px}
+figure{margin:0}figure img{width:100%;height:clamp(100px,15vw,188px);object-fit:contain;background:#101419;display:block}figcaption{font-size:14px;margin:3px 0 6px}
+.scroll{overflow:auto;max-height:400px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;padding:6px;border-bottom:1px solid #dee5e8;white-space:nowrap}th{background:#eff4f5;position:sticky;top:0}button{cursor:pointer;color:#15566c;background:white;border:1px solid #bbced4;padding:4px 8px;border-radius:4px}tr.current{background:#edf6f6}
+@media(max-width:740px){body{padding:10px}.grid{grid-template-columns:1fr 1fr}h1{font-size:23px}}
+</style>
+<h1>五类图片 · A/B 定位对比</h1>
+<p>A 融合 CRN、SRN、SMD，B 仅融合 CRN 和 SRN。原版使用历史 best，新方法使用整类删除范围监督及各产品入选权重。</p>
+<section><label>产品 <select id="cat"></select></label>
+<label>像素 FPR 预算 <select id="budget"><option value="5">5%</option><option value="1">1%</option></select></label>
+<label>样本筛选 <select id="filter"><option value="all">全部逻辑异常图</option><option value="oldA">原版 A 更好</option><option value="oldB">原版 B 更好</option><option value="oldTie">原版 A/B 持平</option><option value="newA">新方法 A 更好</option><option value="newB">新方法 B 更好</option><option value="newTie">新方法 A/B 持平</option></select></label>
+<label>搜索 <input id="query" placeholder="图片编号或缺陷"></label><br>
+<label>测试图片 <select id="sample"></select></label><label>GT 标注 <select id="channel"></select></label>
+<span id="count"></span></section>
+<section id="panels"><h2 id="title"></h2><div class="grid reference" id="refs"></div>
+<h2>连续定位热图</h2><div class="grid" id="heats"></div>
+<small>每张图内，同一模型的 A/B 共用色标，浅色表示分数较高。</small>
+<h2>二值定位图</h2><div class="grid" id="masks"></div>
+<small>白色为该组在所选误报预算下的预测区域。sPRO 按选中的 GT 计算，选“全部标注”时取各通道均值。</small></section>
+<section><h2>逐图结果</h2><small>表中 sPRO 为当前预算下的逐图标注均值，按原版 A/B 差值的绝对值排序。</small>
+<div class="scroll"><table><thead><tr><th>图片</th><th>缺陷</th><th>区域数</th><th>原版 A</th><th>原版 B</th><th>原版 B−A</th><th>新方法 A</th><th>新方法 B</th><th>新方法 B−A</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<script>
+const data=__DATA__;
+const el=id=>document.getElementById(id);
+const keys=['oldA','oldB','newA','newB'],labels=['原版 A · 含 SMD','原版 B · 去 SMD','新方法 A · 含 SMD','新方法 B · 去 SMD'];
+const pct=n=>(100*n).toFixed(2)+'%', mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
+const group=()=>data[el('cat').value], budget=()=>el('budget').value;
+const value=(r,k)=>mean(r.spro[k+budget()]);
+function figure(parent,path,label){
+ const fig=document.createElement('figure'),img=new Image(),cap=document.createElement('figcaption');
+ img.src=path;img.alt=label;cap.textContent=label;fig.append(img,cap);el(parent).append(fig);
+}
+function show(resetGT){
+ const row=group().rows.find(r=>r.image===el('sample').value);
+ el('panels').hidden=!row;
+ if(resetGT)el('channel').replaceChildren(new Option('全部标注','all'));
+ if(!row)return;
+ if(resetGT)row.defects.forEach((t,i)=>el('channel').add(new Option((i+1)+' · '+t,i)));
+ const c=el('channel').value,dir='union/'+el('cat').value+'/'+row.image.split('.')[0]+'/';
+ el('title').textContent=group().name+' '+row.image+' · 新方法第 '+group().epoch+' 轮 · 新方法图像分数 '+row.score.toFixed(4);
+ ['refs','heats','masks'].forEach(k=>el(k).replaceChildren());
+ figure('refs',dir+'rgb.jpg','原图');figure('refs',dir+(c==='all'?'gt':'gt'+c)+'.png','GT · '+el('channel').selectedOptions[0].text);
+ keys.forEach((k,i)=>{
+   figure('heats',dir+k+'.jpg',labels[i]);
+   const scores=row.spro[k+budget()],pt=group().points[k][budget()];
+   figure('masks',dir+k+budget()+'.png',labels[i]+' · sPRO '+pct(c==='all'?mean(scores):scores[+c])+' · 阈值 '+pt.threshold.toFixed(3)+' · FPR '+pct(pt.actual_fpr));
+ });
+ for(const tr of el('rows').rows)tr.classList.toggle('current',tr.dataset.image===row.image);
+}
+function render(){
+ const previous=el('sample').value,q=el('query').value.trim().toLowerCase(),f=el('filter').value;
+ const delta=(r,m)=>value(r,m+'B')-value(r,m+'A');
+ const records=group().rows.filter(r=>{
+   if(!(r.image+' '+r.defects.join(' ')).toLowerCase().includes(q))return false;
+   if(f==='all')return true;
+   const d=delta(r,f.slice(0,3));return f.endsWith('Tie')?Math.abs(d)<1e-10:f.endsWith('A')?d < -1e-10:d>1e-10;
+ }).sort((a,b)=>Math.abs(delta(b,'old'))-Math.abs(delta(a,'old')));
+ el('count').textContent=records.length+' / '+group().rows.length+' 张';
+ el('sample').replaceChildren();el('rows').replaceChildren();
+ for(const r of records){
+   el('sample').add(new Option(r.image,r.image));const tr=el('rows').insertRow();tr.dataset.image=r.image;
+   const btn=document.createElement('button');btn.textContent=r.image;btn.onclick=()=>{el('sample').value=r.image;show(true)};tr.insertCell().append(btn);
+   for(const t of [[...new Set(r.defects)].join(', '),r.defects.length,pct(value(r,'oldA')),pct(value(r,'oldB')),(delta(r,'old')*100).toFixed(2)+' pp',pct(value(r,'newA')),pct(value(r,'newB')),(delta(r,'new')*100).toFixed(2)+' pp'])tr.insertCell().textContent=t;
+ }
+ if(records.some(r=>r.image===previous))el('sample').value=previous;
+ show(true);
+}
+for(const [c,d] of Object.entries(data))el('cat').add(new Option(d.name,c));
+el('cat').onchange=render;el('filter').onchange=render;el('budget').onchange=render;el('query').oninput=render;
+el('sample').onchange=()=>show(true);el('channel').onchange=()=>show(false);render();
+</script></html>
