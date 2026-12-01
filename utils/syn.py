@@ -2,7 +2,27 @@ import torch
 import numpy as np
 import cv2
 import random
+from PIL import Image
 from scipy.ndimage import map_coordinates, distance_transform_edt
+
+
+def build_occurrence_ranges(seg_paths, image_size):
+    """Union of normal training masks for each label in training coordinates."""
+    ranges = {}
+    for path in seg_paths:
+        with Image.open(path) as image:
+            labels = np.asarray(image.resize((image_size, image_size), Image.Resampling.NEAREST))
+        if labels.ndim != 2 or not np.issubdtype(labels.dtype, np.integer):
+            raise ValueError(f"Expected a single-channel label map: {path}")
+        for label in np.unique(labels):
+            occupied = labels == label
+            if label in ranges:
+                ranges[label] |= occupied
+            else:
+                ranges[label] = occupied
+    if not ranges:
+        raise ValueError("No normal training segmentation maps for deletion supervision")
+    return ranges
 
 
 class BaseSynthesizer:
@@ -51,9 +71,10 @@ class BaseSynthesizer:
 
 class DeleteComponents(BaseSynthesizer):
 
-    def __init__(self, smallest_top = None, **kwargs):
+    def __init__(self, smallest_top=None, occurrence_ranges=None, **kwargs):
         super().__init__()
         self.smallest_top = smallest_top
+        self.occurrence_ranges = occurrence_ranges
 
     def __call__(self, seg_map):
         device = seg_map.device
@@ -69,8 +90,13 @@ class DeleteComponents(BaseSynthesizer):
 
         seg_map_copy[target_mask.astype(bool)] = replace_id
 
-        mask = np.zeros_like(seg_map_copy).astype(float)
-        mask[seg_map_copy == replace_id] = 1
+        if self.occurrence_ranges is None:
+            mask = (seg_map_copy == replace_id).astype(float)
+        else:
+            support = self.occurrence_ranges[target_id]
+            if support.shape != seg_map_copy.shape:
+                raise ValueError("Deletion target and training segmentation must share coordinates")
+            mask = support.astype(float)
 
         return torch.from_numpy(seg_map_copy).to(device), torch.from_numpy(mask).to(device)
 

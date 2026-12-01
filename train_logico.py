@@ -8,13 +8,25 @@ from utils.dataset import get_data_transforms, load_anomaly_detection_dataset, L
 import yaml
 from easydict import EasyDict
 from models import LogiCo
-from utils.syn import CombSynthesizer
+from utils.syn import CombSynthesizer, build_occurrence_ranges
 import numpy as np
 import torch.nn as nn
 import torch.nn.functional as F
 from utils.metrics import compute_imagewise_log_metrics, compute_imagewise_metrics, compute_pixelwise_metrics, metrics2str
 
 warnings.filterwarnings("ignore")
+
+
+def make_train_synthesizer(config, train_data):
+    policies = dict(config.synthesizer.configs)
+    delete_gt = config.get('delete_gt', 'original')
+    if delete_gt == 'occurrence_union':
+        train_seg_paths = [sample[1] for sample in train_data.samples if sample[4] == 0]
+        ranges = build_occurrence_ranges(train_seg_paths, config.image_size)
+        policies['DeleteComponents'] = dict(policies['DeleteComponents'] or {}, occurrence_ranges=ranges)
+    elif delete_gt != 'original':
+        raise ValueError(f'Unknown delete_gt mode: {delete_gt}')
+    return CombSynthesizer(**dict(config.synthesizer, configs=policies), num_cls=len(config.comp_names))
 
 
 def main(args):
@@ -31,6 +43,8 @@ def main(args):
 
     config.comp_names = config_segmentations['prompts']
 
+    if getattr(args, 'delete_gt', None) is not None:
+        config.delete_gt = args.delete_gt
     print_fn(config)
     data_transform, gt_transform = get_data_transforms(config.image_size)
 
@@ -65,6 +79,7 @@ def main(args):
                                      image_size=config.image_size, transform=data_transform, gt_transform=gt_transform,
                                      phase="test")
 
+    synthesizer = make_train_synthesizer(config, train_data)
     encoder = load_dinov3_model(config.encoder, pretrained_weight_path=os.path.join(args.ckpt_root, get_dinov3_weight_name(config.encoder)))
     encoder.name = config.encoder
     encoder.to(device)
@@ -89,7 +104,6 @@ def main(args):
 
     optimizer = torch.optim.AdamW(model.get_trainable_params(), lr = 2e-4, weight_decay = 1e-4)
     lr_scheduler = WarmCosineScheduler(optimizer, base_value=2e-4, final_value=1e-4, total_iters = config.total_epochs * len(train_dataloader), warmup_iters=100)
-    synthesizer = CombSynthesizer(**config.synthesizer, num_cls=len(config.comp_names))
 
     best_metrics = None
 
@@ -201,6 +215,8 @@ if __name__ == '__main__':
     parser.add_argument('--save_dir', type=str, default='saved_results')
     parser.add_argument('--batch_size', type=int, default = 14)
     parser.add_argument('--seed', type=int, default = 42)
+    parser.add_argument('--delete_gt', choices=['original', 'occurrence_union'],
+                        help='Override the configured whole-class deletion training target.')
     args = parser.parse_args()
     logger = get_logger(os.path.join(args.save_dir, args.dataset, args.category))
     print_fn = logger.info
