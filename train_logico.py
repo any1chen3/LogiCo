@@ -87,8 +87,9 @@ def main(args):
     
     train_data.extract_feats(encoder, config.encoder_target_layers, config.encoder_feat_stride, config.encoder_feat_dim,
                              use_aggregate_features = config.use_aggregate_features, device=device)
-    test_data.extract_feats(encoder, config.encoder_target_layers, config.encoder_feat_stride, config.encoder_feat_dim,
-                            use_aggregate_features = config.use_aggregate_features, device=device)
+    if not args.component_baseline:
+        test_data.extract_feats(encoder, config.encoder_target_layers, config.encoder_feat_stride, config.encoder_feat_dim,
+                                use_aggregate_features = config.use_aggregate_features, device=device)
     validation_data.extract_feats(encoder, config.encoder_target_layers, config.encoder_feat_stride, config.encoder_feat_dim,
                             use_aggregate_features = config.use_aggregate_features, device=device)
 
@@ -101,6 +102,13 @@ def main(args):
                    comp_num=len(config.comp_names),
                    encoder_feat_dim= config.encoder_feat_dim,
                    device = device)
+
+    if args.component_baseline:
+        model.load_ckpt(args.component_baseline)
+        model.enable_component_correction()
+        bank_loader = torch.utils.data.DataLoader(train_data, batch_size=args.batch_size,
+                                                  shuffle=False, drop_last=False)
+        model.build_component_bank(bank_loader)
 
     optimizer = torch.optim.AdamW(model.get_trainable_params(), lr = 2e-4, weight_decay = 1e-4)
     lr_scheduler = WarmCosineScheduler(optimizer, base_value=2e-4, final_value=1e-4, total_iters = config.total_epochs * len(train_dataloader), warmup_iters=100)
@@ -120,13 +128,20 @@ def main(args):
             anomaly_seg_map, masks = synthesizer(data['seg_map'])
             data['anomaly_seg_map'] = anomaly_seg_map
             data['masks'] = masks
+            if args.component_baseline:
+                from models.component_correction import edited_features
+                data['anomaly_feat'] = edited_features(data['feat'], data['seg_map'], anomaly_seg_map)
+                data['masks'] = (data['seg_map'] != anomaly_seg_map).float()
             log_recon_loss, str_recon_loss, discriminator_loss = model.get_losses(data)
             loss = log_recon_loss + str_recon_loss + discriminator_loss
 
             optimizer.zero_grad()
             loss.backward()
-            nn.utils.clip_grad_norm(model.CRN.parameters(), max_norm=0.1)
-            nn.utils.clip_grad_norm(model.SRN.parameters(), max_norm=0.1)
+            if args.component_baseline:
+                nn.utils.clip_grad_norm_(model.component_correction.parameters(), max_norm=0.1)
+            else:
+                nn.utils.clip_grad_norm(model.CRN.parameters(), max_norm=0.1)
+                nn.utils.clip_grad_norm(model.SRN.parameters(), max_norm=0.1)
             optimizer.step()
 
             loss_list.append(loss.item())
@@ -138,7 +153,16 @@ def main(args):
         print_fn('epoch [{}/{}], loss: {:.4f}, log-recon-loss: {:.4f}, str-recon-loss: {:.4f}, discriminator-loss: {:.4f}'.format(epoch + 1, config.total_epochs,
             np.mean(loss_list), np.mean(log_rocen_loss_list), np.mean(str_rocen_loss_list), np.mean(discriminator_loss_list)))
 
-        if (epoch + 1) % config.evaluation_frep == 0:
+        if (epoch + 1) % config.evaluation_frep == 0 or (args.component_baseline and epoch + 1 == config.total_epochs):
+            if args.component_baseline:
+                model.eval()
+                model.get_scores_mean_and_std(validation_dataloader)
+                name = (f'LogiCo_epoch_{epoch + 1}_ckpt.pkl' if epoch + 1 == config.total_epochs
+                        else 'LogiCo_latest_ckpt.pkl')
+                checkpoint = os.path.join(args.save_dir, args.dataset, args.category, name)
+                model.save_ckpt(checkpoint + '.tmp')
+                os.replace(checkpoint + '.tmp', checkpoint)
+                continue
             best_metrics = evaluation(args, model, validation_dataloader, test_dataloader, best_metrics, epoch + 1, max_ratio=config.max_ratio,
                                   resize_mask = config.resize_mask)
 
@@ -217,7 +241,14 @@ if __name__ == '__main__':
     parser.add_argument('--seed', type=int, default = 42)
     parser.add_argument('--delete_gt', choices=['original', 'occurrence_union'],
                         help='Override the configured whole-class deletion training target.')
+    parser.add_argument('--component_baseline', help='Freeze a baseline and train its component correction.')
     args = parser.parse_args()
+    if args.component_baseline:
+        output = os.path.join(args.save_dir, args.dataset, args.category)
+        if os.path.isdir(output) and os.listdir(output):
+            parser.error('Use a fresh --save_dir for component training to preserve existing checkpoints.')
+        if args.batch_size < 2:
+            parser.error('Component synthesis requires batch size >= 2.')
     logger = get_logger(os.path.join(args.save_dir, args.dataset, args.category))
     print_fn = logger.info
     device = 'cuda:0' if torch.cuda.is_available() else 'cpu'

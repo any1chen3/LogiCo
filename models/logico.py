@@ -73,6 +73,7 @@ class LogiCo(nn.Module):
             self.SMD_mean, self.SMD_std = None, None
 
         self.gaussian_kernel = self.get_gaussian_kernel()
+        self.component_correction = None
         self.device = device
         self.to(device)
 
@@ -89,6 +90,10 @@ class LogiCo(nn.Module):
     def train(self, mode: bool = True):
         super().train(mode)
         self.encoder.eval()
+        if getattr(self, 'component_correction', None) is not None:
+            self.CRN.eval()
+            self.SRN.eval()
+            self.SMD.eval()
         return self
 
     def get_gaussian_kernel(self, kernel_size=3, sigma=2, channels=1):
@@ -183,6 +188,35 @@ class LogiCo(nn.Module):
         return self.gaussian_kernel(anomaly_map)
 
         
+    def enable_component_correction(self):
+        from .component_correction import ComponentCorrection
+        if self.comp_num < 2:
+            raise ValueError('Component correction requires an SMD branch')
+        if self.component_correction is None:
+            self.component_correction = ComponentCorrection(self.comp_num).to(self.device)
+        self.requires_grad_(False)
+        self.component_correction.requires_grad_(True)
+        self.train(self.training)
+
+    def component_keys(self, data):
+        return data.get('image_path', [None] * len(data['feat']))
+
+    @torch.no_grad()
+    def build_component_bank(self, loader):
+        if self.component_correction is None:
+            raise ValueError('Enable component correction before building its bank')
+        for data in loader:
+            if torch.as_tensor(data['label']).any():
+                raise ValueError('Component bank accepts only normal training images')
+            labels = self.resize_seg_map(data['seg_map'].float(), self.SMD_size)
+            self.component_correction.record(data['image_path'], labels, data['feat'])
+
+    def smd_logits(self, labels, features, keys):
+        logits = self.SMD(self.get_one_hot_encoding(labels))
+        if self.component_correction is not None:
+            logits = self.component_correction(logits, labels, features, keys)
+        return logits
+
     def save_ckpt(self, path):
         state_dict = {
             "CRN": self.CRN.state_dict(),
@@ -200,11 +234,14 @@ class LogiCo(nn.Module):
                 "SMD_std": self.SMD_std,
             })
 
+        if self.component_correction is not None:
+            state_dict['component_correction'] = self.component_correction.state_dict()
+            state_dict['component_bank'] = self.component_correction.bank
         torch.save(state_dict, path)
 
 
     def load_ckpt(self, path):
-        state_dict = torch.load(path)
+        state_dict = torch.load(path, map_location='cpu')
         self.CRN.load_state_dict(state_dict['CRN'])
         self.SRN.load_state_dict(state_dict['SRN'])
 
@@ -219,7 +256,16 @@ class LogiCo(nn.Module):
             self.SMD_mean = state_dict['SMD_mean']
             self.SMD_std = state_dict['SMD_std']
 
+        if 'component_correction' in state_dict:
+            self.enable_component_correction()
+            self.component_correction.load_state_dict(state_dict['component_correction'])
+            self.component_correction.bank = state_dict['component_bank']
+        elif self.component_correction is not None:
+            raise ValueError('Load the baseline into a fresh model before enabling correction')
+
     def get_trainable_params(self):
+        if self.component_correction is not None:
+            return list(self.component_correction.parameters())
         if self.comp_num != 1:
             return list(self.CRN.parameters()) + list(self.SRN.parameters()) + list(self.SMD.parameters())
         else:
@@ -253,8 +299,7 @@ class LogiCo(nn.Module):
 
             if self.comp_num != 1:
                 dis_input_seg_map = self.resize_seg_map(seg_map, size=self.SMD_size)
-                onehot_seg_map = self.get_one_hot_encoding(dis_input_seg_map)
-                SMD_pred_mask = nn.Sigmoid()(self.SMD(onehot_seg_map))
+                SMD_pred_mask = self.smd_logits(dis_input_seg_map, feats, self.component_keys(data)).sigmoid()
                 SMD_anomaly_maps.append(SMD_pred_mask.cpu())
 
         CRN_anomaly_maps = torch.cat(CRN_anomaly_maps).view(-1)
@@ -278,6 +323,18 @@ class LogiCo(nn.Module):
         B, C, H, W = feats.shape
         seg_map = data['seg_map'].to(self.device).float()
         anomaly_seg_map = data['anomaly_seg_map'].to(self.device).float()
+
+        if self.component_correction is not None:
+            from .component_correction import paired_loss
+            keys = self.component_keys(data)
+            normal = self.resize_seg_map(seg_map, self.SMD_size)
+            altered = self.resize_seg_map(anomaly_seg_map, self.SMD_size)
+            valid = self.smd_logits(normal, feats, keys)
+            anomaly_features = data['anomaly_feat'].to(self.device)
+            anomaly = self.smd_logits(altered, anomaly_features, keys)
+            targets = self.resize_seg_map(data['masks'].float(), self.SMD_size).to(self.device)
+            loss = paired_loss(valid, anomaly, targets, data.get('relation_masks'))
+            return loss.new_zeros(()), loss.new_zeros(()), loss
 
         resize_seg_map = self.resize_seg_map(seg_map, size=(H, W))
         resize_anomaly_seg_map = self.resize_seg_map(anomaly_seg_map, size=(H, W))
@@ -320,8 +377,7 @@ class LogiCo(nn.Module):
 
         if self.comp_num != 1:
             dis_input_seg_map = self.resize_seg_map(seg_map, size=self.SMD_size)
-            onehot_seg_map = self.get_one_hot_encoding(dis_input_seg_map)
-            SMD_pred_mask = nn.Sigmoid()(self.SMD(onehot_seg_map))
+            SMD_pred_mask = self.smd_logits(dis_input_seg_map, feats, self.component_keys(data)).sigmoid()
         else:
             SMD_pred_mask = None
 
