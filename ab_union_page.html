@@ -24,6 +24,9 @@ figure{margin:0}figure img{width:100%;height:clamp(100px,15vw,188px);object-fit:
 <small>每张图内，同一模型的 A/B 共用色标，浅色表示分数较高。</small>
 <h2>二值定位图</h2><div class="grid" id="masks"></div>
 <small>白色为该组在所选误报预算下的预测区域。sPRO 按选中的 GT 计算，选“全部标注”时取各通道均值。</small></section>
+<section><h2>五类完整测试集 AU-sPRO</h2><small>积分范围为 0%–5% 像素 FPR。A 含 SMD，B 去掉定位融合中的 SMD。末行为五类等权平均。</small>
+<div class="scroll"><table><thead><tr><th rowspan="2">产品</th><th colspan="4">逻辑异常</th><th colspan="4">结构异常</th></tr>
+<tr><th>原版 A</th><th>原版 B</th><th>新方法 A</th><th>新方法 B</th><th>原版 A</th><th>原版 B</th><th>新方法 A</th><th>新方法 B</th></tr></thead><tbody id="overview"></tbody></table></div></section>
 <section><h2>逐图结果</h2><small>表中 sPRO 为当前预算下的逐图标注均值，按原版 A/B 差值的绝对值排序。</small>
 <div class="scroll"><table><thead><tr><th>图片</th><th>缺陷</th><th>区域数</th><th>原版 A</th><th>原版 B</th><th>原版 B−A</th><th>新方法 A</th><th>新方法 B</th><th>新方法 B−A</th></tr></thead><tbody id="rows"></tbody></table></div></section>
 <script>
@@ -44,7 +47,7 @@ function show(resetGT){
  if(!row)return;
  if(resetGT)row.defects.forEach((t,i)=>el('channel').add(new Option((i+1)+' · '+t,i)));
  const c=el('channel').value,dir='union/'+el('cat').value+'/'+row.image.split('.')[0]+'/';
- el('title').textContent=group().name+' '+row.image+' · 新方法第 '+group().epoch+' 轮 · 新方法图像分数 '+row.score.toFixed(4);
+ el('title').textContent=group().name+' '+row.image+' · 原版图像分数 '+row.originalScore.toFixed(4)+' · 新方法图像分数 '+row.score.toFixed(4)+'（第 '+group().epoch+' 轮）';
  ['refs','heats','masks'].forEach(k=>el(k).replaceChildren());
  figure('refs',dir+'rgb.jpg','原图');figure('refs',dir+(c==='all'?'gt':'gt'+c)+'.png','GT · '+el('channel').selectedOptions[0].text);
  keys.forEach((k,i)=>{
@@ -72,7 +75,18 @@ function render(){
  if(records.some(r=>r.image===previous))el('sample').value=previous;
  show(true);
 }
-for(const [c,d] of Object.entries(data))el('cat').add(new Option(d.name,c));
+const groups=Object.values(data);
+const columns=['logical','structural'].flatMap(kind=>keys.map(k=>k+'_'+kind));
+function overviewRow(name,values){
+ const tr=el('overview').insertRow();
+ tr.insertCell().textContent=name;
+ for(const v of values)tr.insertCell().textContent=pct(v);
+}
+for(const [c,d] of Object.entries(data)){
+ el('cat').add(new Option(d.name,c));
+ overviewRow(d.name,columns.map(k=>d.au[k]));
+}
+overviewRow('五类平均',columns.map(k=>mean(groups.map(g=>g.au[k]))));
 el('cat').onchange=render;el('filter').onchange=render;el('budget').onchange=render;el('query').oninput=render;
 el('sample').onchange=()=>show(true);el('channel').onchange=()=>show(false);render();
 </script></html>

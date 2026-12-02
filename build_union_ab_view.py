@@ -99,6 +99,29 @@ def build_category(c,meta):
         **{'new'+k:points[k] for k in ('A','B')}})
 
 
+def write_page(data):
+    metrics = read_csv(RESULT/'metrics.csv')
+    for item in metrics:
+        cat = item['category']
+        archive = folder(cat)
+        original = json.loads((archive/'spro_results.json').read_text(encoding='utf-8'))['variants']
+        group = data[cat]
+        group['au'] = {}
+        for variant in ('A', 'B'):
+            for kind in ('logical', 'structural'):
+                group['au']['old'+variant+'_'+kind] = original[variant][kind+'_au_spro']
+                group['au']['new'+variant+'_'+kind] = float(item[variant+'_'+kind])
+        scores = {Path(r['image_path']).name: float(r['score_A']) for r in read_csv(archive/'scores.csv')
+                  if r['defect_type'] == 'logical_anomalies'}
+        assert scores.keys() == {r['image'] for r in group['rows']}
+        for row in group['rows']:
+            row['originalScore'] = scores[row['image']]
+    page=(ROOT/'ab_union_page.html').read_text(encoding='utf-8').replace('__DATA__',json.dumps(data,ensure_ascii=False,separators=(',',':'),allow_nan=False))
+    tmp=VIEW/'index.new.html'
+    tmp.write_text(page,encoding='utf-8')
+    tmp.replace(VIEW/'index.html')
+
+
 def main():
     meta=read_csv(ROOT/'saved_results/occurrence_union_test/best_of_two/metrics.csv')
     data={}
@@ -106,10 +129,7 @@ def main():
         cat=item['category']
         data[cat]=build_category(cat,item)
         print(cat,len(data[cat]['rows']),flush=True)
-    page=(ROOT/'ab_union_page.html').read_text(encoding='utf-8').replace('__DATA__',json.dumps(data,ensure_ascii=False,separators=(',',':')))
-    tmp=VIEW/'index.new.html'
-    tmp.write_text(page,encoding='utf-8')
-    tmp.replace(VIEW/'index.html')
+    write_page(data)
 
 
 if __name__=='__main__':
