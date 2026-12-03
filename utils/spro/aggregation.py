@@ -511,8 +511,9 @@ class MetricsAggregator:
                                                     replace=False)
             sampled_scores.append(sampled_scores_image)
 
-        min_threshold = min_score - epsilon
-        max_threshold = max_score + epsilon
+        # At large float32 scores, epsilon can round back to the extremum.
+        min_threshold = min(float(min_score) - epsilon, float(np.nextafter(min_score, min_score.dtype.type(-np.inf))))
+        max_threshold = max(float(max_score) + epsilon, float(np.nextafter(max_score, max_score.dtype.type(np.inf))))
 
         # Sort the sampled scores.
         sampled_scores = np.concatenate(sampled_scores).flatten()
