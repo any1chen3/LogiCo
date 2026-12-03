@@ -38,7 +38,7 @@ def train(head):
     for path in sorted((exp.OUT / CAT / "matched_pairs").glob("*.pt")):
         pair = torch.load(path, weights_only=True)
         x = pair["x"].cuda()
-        masks = F.adaptive_max_pool2d(pair["mask"].float()[None], x.shape[-2:])[0].bool()
+        masks = F.adaptive_max_pool2d(pair["mask"].to(x)[None], x.shape[-2:])[0].bool()
         if pair["kind"] == "legal":
             masks.zero_()
         items.append((x, masks))
