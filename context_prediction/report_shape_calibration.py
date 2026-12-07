@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pandas as pd
 import numpy as np
+import cv2
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD = ROOT / "saved_results/five_component_replacement"
@@ -51,6 +53,32 @@ def trace():
     data.groupby(["category","variant","group"])[["top_raised","lift"]].median().to_csv(OUT/"median_trace.csv")
 
 
+def defect_trace():
+    regions = []
+    for cat in ("screw_bag","splicing_connectors"):
+        source = ROOT/"data/mvtec_loco"/cat
+        specs = {r["pixel_value"]:r for r in json.loads((source/"defects_config.json").read_text())}
+        for result in (OUT/cat).glob("*/result.json"):
+            variant = result.parent.name
+            threshold = json.loads(result.read_text())["threshold"]
+            for p in (result.parent/"maps/logical_anomalies").glob("*.npz"):
+                with np.load(p) as z:
+                    heat = z[variant]
+                for g in (source/"ground_truth/logical_anomalies"/p.stem).glob("*.png"):
+                    labels = np.asarray(Image.open(g))
+                    spec = specs[int(labels.max())]
+                    mask = labels>0
+                    area = mask.sum()
+                    limit = spec["saturation_threshold"]
+                    denom = int(limit*area) if spec["relative_saturation"] else min(area,limit)
+                    if denom:
+                        hits = np.count_nonzero(cv2.resize(heat,labels.shape[::-1])[mask]>=threshold)
+                        regions.append(dict(category=cat,variant=variant,image=p.stem,
+                                            defect=spec["defect_name"],spro=min(hits/denom,1)))
+    pd.DataFrame(regions).to_csv(OUT/"defect_trace.csv",index=False)
+
+
 if __name__=="__main__":
     main()
     trace()
+    defect_trace()
