@@ -70,6 +70,25 @@ def probe(cat):
         raw = model.cal_anomaly_maps(feat, reconstructed)
         return ((raw - model.SRN_mean) / model.SRN_std)[0, 0].cpu().numpy()
 
+    if "--control" in sys.argv:
+        feat, labels = inputs(paths[1])
+        def features(lab):
+            seg = torch.tensor(lab, device="cuda")[None]
+            prototypes = model.get_comp_prototypes(feat, seg)
+            return model.CRN(model.lookup(seg, prototypes))[1]
+        clean_h = features(labels)
+        edited_h = features(list(edit_masks(labels, 1))[-1][1])
+        def output(h):
+            return model.cal_anomaly_maps(feat, model.SRN(feat, h[::-1]))
+        clean_out = output(clean_h)
+        result = dict(category=cat, image=paths[1].stem,
+                      max_reference_change=max((a-b).abs().max().item() for a,b in zip(clean_h, edited_h)),
+                      max_raw_heat_change=(clean_out-output(edited_h)).abs().max().item(),
+                      max_zero_reference_change=(clean_out-output([torch.zeros_like(a) for a in clean_h])).abs().max().item())
+        (OUT / (cat+"_control.json")).write_text(json.dumps(result, indent=2))
+        print(result, flush=True)
+        return
+
     cal = [heat(*inputs(p)) for p in paths[::2]]
     threshold = float(np.quantile(np.stack(cal), .99))
     rows = []
@@ -104,3 +123,4 @@ if __name__ == "__main__":
     for directory in sorted(SEG.iterdir()):
         if directory.is_dir():
             probe(directory.name)
+
