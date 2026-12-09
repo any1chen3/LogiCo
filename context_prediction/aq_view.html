@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LogiCo · A / Q 热图对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f4f4;color:#182c30;font:15px/1.55 "Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:1550px;margin:auto;padding:22px clamp(12px,3vw,44px)}h1{font-size:26px;letter-spacing:-1px;margin:0}header,.bar,.group{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:16px}.bar{background:white;padding:12px 16px;border:1px solid #d7dfe0;border-radius:8px;margin-bottom:12px}
+label{display:grid;gap:3px;color:#46595c;font-size:12px}select,button{font:inherit;font-size:14px;border:1px solid #aab9bb;background:#fff;color:#18383c;border-radius:5px;padding:5px 8px;max-width:260px}button{cursor:pointer}button:disabled{opacity:.4}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}section{background:white;border:1px solid #d7dfe0;border-radius:9px;padding:12px;min-width:0}h2{font-size:17px;margin:0 0 5px}figure{margin:8px 0}figcaption,small,#status{color:#4b6165}img{display:block;width:100%;height:clamp(140px,24vh,290px);object-fit:contain;background:#14191b;border-radius:4px;cursor:zoom-in}.metric{font-variant-numeric:tabular-nums;font-size:13px}.legend{display:inline-block;width:72px;height:8px;background:linear-gradient(90deg,#000004,#420a68,#932667,#dd513a,#fca50a,#fcffa4);margin:0 5px}dialog{border:0;background:#172124;color:white;width:min(95vw,1200px)}dialog img{height:78vh}dialog button{float:right}footer{margin-top:12px;font-size:13px;color:#526063} @media(max-width:760px){.grid{grid-template-columns:1fr}.bar{gap:8px}img{height:230px}}
+</style>
+<main><header><h1>LogiCo　A / Q 热图对照</h1><span id="status"></span></header>
+<div class="bar"><label>产品<select id="cat"></select></label><label>真实类型<select id="group"></select></label>
+<label>图像编号<select id="sample"></select></label><div class="group"><button id="prev">← 上一张</button><button id="next">下一张 →</button></div>
+<label>GT 通道<select id="channel"></select></label><label>目标背景 FPR<select id="work"><option value="2">5%</option><option value="0">1%</option><option value="1">3%</option></select></label>
+<label>热图色标<select id="scale"><option value="shared">同图共享范围</option><option value="local">各模型独立范围</option></select></label></div>
+<div class="grid"><section><h2>测试样本</h2><figure><figcaption>原图</figcaption><img id="photo" alt="原始测试图"></figure><figure><figcaption>真实标注 GT</figcaption><img id="gt" alt="缺陷标注"></figure><small id="defects"></small></section>
+<section id="panelA"></section><section id="panelQ"></section></div>
+<footer>白色为超过工作阈值的预测区域。二值图在原始分辨率计算后缩放显示。阈值按产品、模型分别取自逻辑异常与正常图的背景像素；结构异常沿用同一阈值。整图分数取最高 0.5% 像素均值。GT 并集视图的 sPRO 为该图各标注通道的平均值。</footer>
+<dialog id="zoom"><button id="close">关闭 ×</button><p id="caption"></p><img id="large" alt="放大图"></dialog></main>
+<script src="data.js"></script><script>
+const el=id=>document.getElementById(id);
+const cats={breakfast_box:'早餐盒',juice_bottle:'果汁瓶',pushpins:'图钉',screw_bag:'螺丝袋',splicing_connectors:'拼接连接器'};
+const groups={logical_anomalies:'逻辑异常',structural_anomalies:'结构异常',good:'正常'};
+function options(node,items){node.replaceChildren(...items.map(([v,t])=>new Option(t,v)))}
+for(const [key,title] of [['a','A　原版 SMD'],['q','Q　配置替代版']]){
+ el('panel'+key.toUpperCase()).innerHTML='<h2>'+title+'</h2><figure><figcaption>最终异常热图</figcaption><img id="'+key+'heat" alt="'+title+'热力图"></figure><figure><figcaption>阈值二值图</figcaption><img id="'+key+'bin" alt="'+title+'二值图"></figure><div class="metric" id="'+key+'m"></div>';
+}
+options(el('cat'),Object.entries(cats));options(el('group'),Object.entries(groups));
+let rows=[];
+function list(){rows=DATA[el('cat').value].images.filter(x=>x.group===el('group').value).sort((a,b)=>a.id.localeCompare(b.id));options(el('sample'),rows.map((x,i)=>[i,x.id+'.png']));channels()}
+function channels(){const r=rows[+el('sample').value];options(el('channel'),[['all','全部标注'],...r.names.map((n,i)=>[i,i+' · '+n])]);draw()}
+function draw(){const cat=el('cat').value,i=+el('sample').value,r=rows[i],j=+el('work').value,c=el('channel').value,dir=cat+'/'+r.group+'/'+r.id+'/';
+ el('photo').src='../../data/mvtec_loco/'+cat+'/test/'+r.group+'/'+r.id+'.png';el('gt').src=dir+'gt'+(c==='all'?'':c)+'.png';
+ el('defects').textContent=r.names.length?'标注：'+r.names.join('、'):'正常图，无缺陷标注';el('status').textContent=cats[cat]+' ／ '+groups[r.group]+'　'+(i+1)+' / '+rows.length;
+ el('prev').disabled=i===0;el('next').disabled=i===rows.length-1;
+ for(const k of ['a','q']){let [threshold,fpr]=DATA[cat][k][j],v=r[k],cov=v.coverage[j];cov=(c==='all'?cov:[cov[+c]]).filter(x=>x!=null);
+ el(k+'heat').src=dir+k+'_'+el('scale').value+'.png';el(k+'bin').src=dir+k+j+'.png';
+ let hi=el('scale').value==='shared'?r.upper:v.max;
+ el(k+'m').innerHTML='热图色标　0 <span class="legend"></span> '+hi.toFixed(3)+'<br>图像分数　'+v.score.toFixed(4)+'　｜　阈值　'+threshold.toFixed(4)+'<br>实际背景 FPR　'+(100*fpr).toFixed(3)+'%　｜　sPRO　'+(cov.length?(100*cov.reduce((a,b)=>a+b,0)/cov.length).toFixed(2)+'%':'—');
+ }}
+function move(d){el('sample').value=Math.max(0,Math.min(rows.length-1,+el('sample').value+d));channels()}
+el('cat').onchange=list;el('group').onchange=list;el('sample').onchange=channels;for(const id of ['channel','work','scale'])el(id).onchange=draw;
+el('prev').onclick=()=>move(-1);el('next').onclick=()=>move(1);for(const im of document.querySelectorAll('.grid img'))im.onclick=()=>{el('large').src=im.src;el('caption').textContent=im.alt+'　'+rows[+el('sample').value].id;el('zoom').showModal()};el('close').onclick=()=>el('zoom').close();list();
+</script></html>
