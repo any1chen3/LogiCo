@@ -105,6 +105,10 @@ def binary_refinement(init_queries: Sequence,
         total_distance_remaining -= distance
 
     # Query the function.
+    known = set(init_queries)
+    queries = [q for q in dict.fromkeys(queries) if q not in known]
+    if not queries:
+        return init_queries, init_values
     queried_values = get_values(queries)
 
     # Merge the new queries and values with the old queries and values.
@@ -396,7 +400,7 @@ class MetricsAggregator:
         Returns:
             The resulting ThresholdMetrics instance.
         """
-        initial_thresholds = self._get_initial_thresholds()
+        initial_thresholds = list(dict.fromkeys(map(float, self._get_initial_thresholds())))
         initial_values = self._refinement_callback(initial_thresholds)
         binary_refinement(init_queries=initial_thresholds,
                           init_values=initial_values,
