@@ -8,7 +8,8 @@ import numpy as np
 import yaml
 from PIL import Image
 
-from five_shape_calibration import DATA, OUT, ROOT, score, compute_imagewise_log_metrics
+from five_array_preflight import DATA, ROOT
+OUT = ROOT / "saved_results/five_shape_calibration"
 
 
 def representation(path, roles, lengths=False):
@@ -34,10 +35,7 @@ def representation(path, roles, lengths=False):
     return np.asarray(descriptors), np.stack(masks)
 
 
-def run(cat, lengths=False):
-    variant="configuration_lengths" if lengths else "configuration"
-    out=OUT/cat/variant
-    out.mkdir(exist_ok=True,parents=True)
+def configuration_heat_builder(cat, lengths=False):
     roles=len(yaml.safe_load((ROOT/f"configs/segmentations/mvtec_loco/{cat}.yaml").read_text())["prompts"])
     bank=[representation(p,roles,lengths) for p in sorted((DATA/cat/"train/good").glob("*.png"))]
     features=np.stack([b[0] for b in bank])
@@ -62,16 +60,28 @@ def run(cat, lengths=False):
     cal=np.stack([evidence(p)[0] for p in sorted((DATA/cat/"validation/good").glob("*.png"))])
     center=np.median(cal,axis=0)
     spread=np.maximum(np.quantile(cal,.95,axis=0)-center,.10)
+    def heat_map(path):
+        a, fields = evidence(path)
+        heat = (np.maximum(0, (a-center)/spread)[:, None, None]*fields).max(0)
+        return cv2.resize(heat.astype('float32'), (256, 256))
+    return heat_map
+
+
+def run(cat, lengths=False):
+    from five_shape_calibration import score, compute_imagewise_log_metrics
+    variant="configuration_lengths" if lengths else "configuration"
+    out=OUT/cat/variant
+    out.mkdir(exist_ok=True,parents=True)
+    heat_map = configuration_heat_builder(cat, lengths)
     base=ROOT/"saved_results"/("breakfast_ab" if cat=="breakfast_box" else "ab_"+cat)
     with (base/"scores.csv").open(encoding="utf-8-sig") as file:
         rows=list(csv.DictReader(file))
     scores=[]
     for row in rows:
         p=Path(row["image_path"])
-        a,fields=evidence(DATA/cat/"test"/p.parent.name/p.name)
-        heat=(np.maximum(0,(a-center)/spread)[:,None,None]*fields).max(0)
+        heat = heat_map(DATA/cat/"test"/p.parent.name/p.name)
         with np.load(row["map_path"]) as z:
-            merged=np.maximum(z["B"],cv2.resize(heat.astype("float32"),(256,256)))
+            merged=np.maximum(z["B"],heat)
         k=int(merged.size*.005)
         scores.append(np.partition(merged.ravel(),-k)[-k:].mean(dtype=np.float64))
         dest=out/"maps"/p.parent.name
@@ -92,3 +102,4 @@ if __name__=="__main__":
     for d in sorted(DATA.iterdir()):
         if d.is_dir() and not (OUT/d.name/variant/"result.json").exists():
             run(d.name,args.lengths)
+
