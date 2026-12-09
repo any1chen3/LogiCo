@@ -1,5 +1,6 @@
 """Report paired aggregate metrics and the screw donor intervention diagnostics."""
 from pathlib import Path
+from PIL import Image
 import numpy as np
 import pandas as pd
 from instance_attention_probe import OUT, ROOT, VARIANTS
@@ -28,7 +29,15 @@ donors = pd.read_csv(screw/"donors.csv")
 donors["target_minus_random"] = donors.instance-donors.random
 per_image = donors.groupby(["group","image"]).agg(donors=("donor","size"),mean_delta=("target_minus_random","mean"),mean_target=("instance","mean"),mean_random=("random","mean")).reset_index()
 per_image.to_csv(OUT/"per_image_donor.csv",index=False)
-long=long[long.image.isin(per_image.query('group=="logical_anomalies"').image)]
+gt_root=ROOT/"data/mvtec_loco/screw_bag/ground_truth/logical_anomalies"
+def is_long(image):
+    for channel in (gt_root/Path(image).stem).glob("*.png"):
+        with Image.open(channel) as labels:
+            if np.asarray(labels).max()==255:
+                return True
+    return False
+long=long[long.image.map(is_long)].copy()
+long["donor_probe_eligible"]=long.image.isin(per_image.query('group=="logical_anomalies"').image)
 long.to_csv(OUT/"long_scores.csv",index=False)
 # A common threshold, calibrated on half of the saved normal images for diagnostic use only.
 fp=[]
@@ -41,3 +50,4 @@ for cat in baseline.index:
         fp.append(dict(category=cat,variant=k,threshold=cut,held_out=len(paths[1::2]),fp_percent=100*np.mean([np.mean(heat(p,k)>cut) for p in paths[1::2]])))
 pd.DataFrame(fp).to_csv(OUT/"normal_fp.csv",index=False)
 print(summary,delta,per_image.groupby("group")[["mean_delta","mean_target","mean_random"]].agg(["mean","median","count"]),long[long.image.isin(["004.png","013.png","014.png","015.png"])][["image","Q_wins","instance_wins","random_wins"]],pd.DataFrame(fp).pivot(index="category",columns="variant",values="fp_percent"),sep="\n")
+
