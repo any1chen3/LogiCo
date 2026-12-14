@@ -33,6 +33,15 @@ Place them under the [`data`](data/) folder and perform preprocessing. Please re
 
 
 ## 🚀 Experiments  
+
+For the five-class LOCO study, see [current results](research/CURRENT.md)
+and the [training and evaluation protocol](research/PROTOCOL.md).
+Run `python -m experiments.evaluate --protocol epoch200` for fixed-round comparisons
+or use `--protocol best` for the historical ledger. The legacy training command
+below uses the YAML default (occurrence-union supervision for LOCO) and test-based
+checkpoint selection. Use `--delete_gt original --fixed_epoch_only` with a fresh
+output directory for an original-target fixed-round run.
+
 Use the following command for component segmentation, taking `Breakfast_box` from `MVTec-LOCO` as an example:  
 ```
 $ python create_segmentation_maps.py --dataset mvtec_loco --category breakfast_box
