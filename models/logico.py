@@ -317,7 +317,7 @@ class LogiCo(nn.Module):
             self.SMD_mean, self.SMD_std = torch.mean(SMD_anomaly_maps), torch.std(SMD_anomaly_maps)
 
 
-    def get_losses(self, data):
+    def get_losses(self, data, *, train_smd=True):
 
         feats = data['feat'].to(self.device)
         B, C, H, W = feats.shape
@@ -325,6 +325,8 @@ class LogiCo(nn.Module):
         anomaly_seg_map = data['anomaly_seg_map'].to(self.device).float()
 
         if self.component_correction is not None:
+            if not train_smd:
+                raise ValueError("Component correction requires SMD")
             from .component_correction import paired_loss
             keys = self.component_keys(data)
             normal = self.resize_seg_map(seg_map, self.SMD_size)
@@ -347,7 +349,7 @@ class LogiCo(nn.Module):
         str_recon_feats = self.SRN(feats, hs[::-1], training=True)
         SRN_recon_loss = global_cosine_hm_adaptive(feats, str_recon_feats, y=4)
 
-        if self.comp_num != 1:
+        if self.comp_num != 1 and train_smd:
             dis_input_seg_map = self.resize_seg_map(anomaly_seg_map, size = self.SMD_size)
             onehot_seg_map = self.get_one_hot_encoding(dis_input_seg_map)
             pred_mask = self.SMD(onehot_seg_map).squeeze(1)

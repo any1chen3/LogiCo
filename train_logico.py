@@ -2,6 +2,8 @@ import torch
 import os
 import warnings
 import argparse
+import json
+from utils.training_state import restore_state, save_state
 from utils.utils import setup_seed, get_logger, get_dinov3_weight_name, WarmCosineScheduler
 from dinov3.hub.backbones import load_dinov3_model
 from utils.dataset import get_data_transforms, load_anomaly_detection_dataset, LOCODatasetWithSeg, ADDatasetWithSeg
@@ -57,15 +59,14 @@ def main(args):
                                        transform=data_transform, gt_transform=gt_transform,
                                        phase="validation")
 
-        test_data = LOCODatasetWithSeg(root=data_path,  image_size=config.image_size,
-                                       transform=data_transform, gt_transform=gt_transform,
-                                       phase="test")
+        if not args.fixed_epoch_only:
+            test_data = LOCODatasetWithSeg(root=data_path, image_size=config.image_size,
+                                          transform=data_transform, gt_transform=gt_transform,
+                                          phase="test")
     else:
         seg_path = os.path.join(args.data_root, "{}_segmentations".format(args.dataset), args.category)
         train_samples, validation_samples = load_anomaly_detection_dataset(args.dataset, data_path, seg_path, split='train',
                                         val_proportion = config.val_proportion)
-
-        test_samples = load_anomaly_detection_dataset(args.dataset, data_path, seg_path, split='test')
 
         train_data = ADDatasetWithSeg(root=data_path, samples=train_samples,
                                        image_size=config.image_size, transform=data_transform, gt_transform=gt_transform,
@@ -75,9 +76,11 @@ def main(args):
                                         image_size=config.image_size, transform=data_transform, gt_transform=gt_transform,
                                          phase="validation")
 
-        test_data = ADDatasetWithSeg(root=data_path,  samples=test_samples,
-                                     image_size=config.image_size, transform=data_transform, gt_transform=gt_transform,
-                                     phase="test")
+        if not args.fixed_epoch_only:
+            test_samples = load_anomaly_detection_dataset(args.dataset, data_path, seg_path, split='test')
+            test_data = ADDatasetWithSeg(root=data_path, samples=test_samples,
+                                         image_size=config.image_size, transform=data_transform, gt_transform=gt_transform,
+                                         phase="test")
 
     synthesizer = make_train_synthesizer(config, train_data)
     encoder = load_dinov3_model(config.encoder, pretrained_weight_path=os.path.join(args.ckpt_root, get_dinov3_weight_name(config.encoder)))
@@ -87,14 +90,15 @@ def main(args):
     
     train_data.extract_feats(encoder, config.encoder_target_layers, config.encoder_feat_stride, config.encoder_feat_dim,
                              use_aggregate_features = config.use_aggregate_features, device=device)
-    if not args.component_baseline:
+    if not args.component_baseline and not args.fixed_epoch_only:
         test_data.extract_feats(encoder, config.encoder_target_layers, config.encoder_feat_stride, config.encoder_feat_dim,
                                 use_aggregate_features = config.use_aggregate_features, device=device)
     validation_data.extract_feats(encoder, config.encoder_target_layers, config.encoder_feat_stride, config.encoder_feat_dim,
                             use_aggregate_features = config.use_aggregate_features, device=device)
 
     train_dataloader = torch.utils.data.DataLoader(train_data, batch_size=args.batch_size, shuffle=True, num_workers=4, drop_last = True)
-    test_dataloader = torch.utils.data.DataLoader(test_data, batch_size=args.batch_size, shuffle=False, num_workers=4)
+    if not args.fixed_epoch_only:
+        test_dataloader = torch.utils.data.DataLoader(test_data, batch_size=args.batch_size, shuffle=False, num_workers=4)
     validation_dataloader = torch.utils.data.DataLoader(validation_data, batch_size=args.batch_size, shuffle=False, num_workers=4)
 
     model = LogiCo(**config.model,
@@ -114,8 +118,17 @@ def main(args):
     lr_scheduler = WarmCosineScheduler(optimizer, base_value=2e-4, final_value=1e-4, total_iters = config.total_epochs * len(train_dataloader), warmup_iters=100)
 
     best_metrics = None
+    start_epoch = 0
+    if args.save_training_state or args.resume:
+        state_path = os.path.join(args.save_dir, args.dataset, args.category, "training_state.pt")
+        identity = dict(config=json.loads(json.dumps(config)), seed=args.seed, batch_size=args.batch_size,
+                        fixed_epoch_only=args.fixed_epoch_only, category=args.category, dataset=args.dataset,
+                        samples=[str(sample[0]) for sample in train_data.samples])
+        if args.resume:
+            start_epoch, best_metrics = restore_state(state_path, model, optimizer, lr_scheduler, identity)
+            print_fn(f"Restored training through epoch {start_epoch}")
 
-    for epoch in range(config.total_epochs):
+    for epoch in range(start_epoch, config.total_epochs):
         model.train()
         loss_list = []
 
@@ -153,8 +166,8 @@ def main(args):
         print_fn('epoch [{}/{}], loss: {:.4f}, log-recon-loss: {:.4f}, str-recon-loss: {:.4f}, discriminator-loss: {:.4f}'.format(epoch + 1, config.total_epochs,
             np.mean(loss_list), np.mean(log_rocen_loss_list), np.mean(str_rocen_loss_list), np.mean(discriminator_loss_list)))
 
-        if (epoch + 1) % config.evaluation_frep == 0 or (args.component_baseline and epoch + 1 == config.total_epochs):
-            if args.component_baseline:
+        if (epoch + 1) % config.evaluation_frep == 0 or epoch + 1 == config.total_epochs:
+            if args.component_baseline or args.fixed_epoch_only:
                 model.eval()
                 model.get_scores_mean_and_std(validation_dataloader)
                 name = (f'LogiCo_epoch_{epoch + 1}_ckpt.pkl' if epoch + 1 == config.total_epochs
@@ -162,9 +175,12 @@ def main(args):
                 checkpoint = os.path.join(args.save_dir, args.dataset, args.category, name)
                 model.save_ckpt(checkpoint + '.tmp')
                 os.replace(checkpoint + '.tmp', checkpoint)
-                continue
-            best_metrics = evaluation(args, model, validation_dataloader, test_dataloader, best_metrics, epoch + 1, max_ratio=config.max_ratio,
-                                  resize_mask = config.resize_mask)
+            else:
+                best_metrics = evaluation(args, model, validation_dataloader, test_dataloader,
+                                          best_metrics, epoch + 1, max_ratio=config.max_ratio,
+                                          resize_mask=config.resize_mask)
+            if args.save_training_state or args.resume:
+                save_state(state_path, model, optimizer, lr_scheduler, epoch + 1, best_metrics, identity)
 
 
 def evaluation(args, model, validation_dataloader, test_dataloader, best_metrics, epoch, max_ratio=0, resize_mask = None):
@@ -239,10 +255,26 @@ if __name__ == '__main__':
     parser.add_argument('--save_dir', type=str, default='saved_results')
     parser.add_argument('--batch_size', type=int, default = 14)
     parser.add_argument('--seed', type=int, default = 42)
+    parser.add_argument('--fixed_epoch_only', action='store_true',
+                        help='Calibrate on normal validation only and save the final epoch without test selection.')
+    parser.add_argument('--save_training_state', action='store_true',
+                        help='Save a rolling training state at each evaluation boundary.')
+    parser.add_argument('--resume', action='store_true',
+                        help='Resume a trusted training_state.pt in this output folder and keep saving it.')
     parser.add_argument('--delete_gt', choices=['original', 'occurrence_union'],
                         help='Override the configured whole-class deletion training target.')
     parser.add_argument('--component_baseline', help='Freeze a baseline and train its component correction.')
     args = parser.parse_args()
+    if args.dataset == "mvtec_loco" and args.fixed_epoch_only and args.delete_gt is None:
+        parser.error("Select --delete_gt original or --delete_gt occurrence_union for a fixed-epoch run.")
+    if args.component_baseline and (args.save_training_state or args.resume):
+        parser.error('Training-state recovery supports standard LogiCo only.')
+    output = os.path.join(args.save_dir, args.dataset, args.category)
+    if args.resume and not os.path.isfile(os.path.join(output, 'training_state.pt')):
+        parser.error('Missing training_state.pt in the selected output folder.')
+    if (args.fixed_epoch_only or args.save_training_state) and not args.resume:
+        if os.path.isdir(output) and os.listdir(output):
+            parser.error('Choose a fresh --save_dir or resume the existing run.')
     if args.component_baseline:
         output = os.path.join(args.save_dir, args.dataset, args.category)
         if os.path.isdir(output) and os.listdir(output):

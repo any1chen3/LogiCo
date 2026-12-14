@@ -113,13 +113,12 @@ class EraseComponents(BaseSynthesizer):
         assert p > 0 and p < 1
         m = mask.astype(bool)
 
-        rng = np.random.default_rng()
-
         d = distance_transform_edt(m)
 
         noise = np.zeros_like(d, dtype=float)
         if jitter and jitter > 0:
-            noise[m] = rng.uniform(0.0, jitter, size=m.sum())
+            # Share the NumPy stream controlled by setup_seed and PyTorch workers.
+            noise[m] = np.random.uniform(0.0, jitter, size=m.sum())
         d_perturbed = d + noise
 
         t = np.quantile(d_perturbed[m], p)
@@ -164,16 +163,15 @@ class ReplaceComponents(BaseSynthesizer):
         self.num_cls = num_cls
 
     def mask_aug(self, M):
-        rng = np.random.default_rng()
         m = M.astype(bool)
         H, W = m.shape
 
         scale_range = (1.0, 1.2)
         rotate_range = (-45.0, 45.0)
 
-        sx = rng.uniform(*scale_range)
-        sy = rng.uniform(*scale_range)
-        rot = np.deg2rad(rng.uniform(*rotate_range))
+        sx = np.random.uniform(*scale_range)
+        sy = np.random.uniform(*scale_range)
+        rot = np.deg2rad(np.random.uniform(*rotate_range))
 
         cx, cy = (W - 1) / 2.0, (H - 1) / 2.0
 
