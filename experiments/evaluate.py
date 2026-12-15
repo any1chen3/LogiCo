@@ -199,7 +199,7 @@ def summarize(protocol, results):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--protocol", required=True, choices=("best", "epoch200"))
+    parser.add_argument("--protocol", required=True, choices=("best", "epoch200", "sias32"))
     parser.add_argument("--verify-weights", action="store_true")
     parser.add_argument("--candidate", type=Path, help="Additional run with manifest.json and final NPZ maps.")
     parser.add_argument("--recompute-localization", action="store_true",
@@ -210,6 +210,12 @@ def main():
     registry = read_csv(ROOT / "research/experiments.csv")
     if args.output and args.output.exists():
         parser.error("Output already exists. Choose a new CSV path.")
+    if args.protocol == "sias32":
+        if not args.candidate or not args.output or args.verify_weights or args.recompute_localization:
+            parser.error("sias32 requires --candidate and --output. Short-run weights are always "
+                         "verified and candidate localization is always recomputed.")
+        from experiments.sias_score import score
+        return score(args.candidate, args.output)
     results = {}
     checked = set()
     for variant in BEST if args.protocol == "best" else FIXED:
