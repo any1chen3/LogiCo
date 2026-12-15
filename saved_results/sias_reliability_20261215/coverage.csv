@@ -1,0 +1,49 @@
+split,category,role,insufficient_references,ok
+confirm,breakfast_box,almonds,10,190
+confirm,breakfast_box,banana chips,4,78
+confirm,breakfast_box,cereals,0,53
+confirm,breakfast_box,orange,0,75
+confirm,breakfast_box,peach,0,53
+confirm,juice_bottle,banana juice,19,164
+confirm,juice_bottle,cherry juice,9,68
+confirm,juice_bottle,orange juice,0,50
+confirm,juice_bottle,yellow sticker,0,100
+confirm,pushpins,pushpins,0,831
+confirm,screw_bag,metal bolt,0,103
+confirm,screw_bag,metal flat washer,30,157
+confirm,screw_bag,metal hex nut,0,140
+confirm,splicing_connectors,blue cable,0,13
+confirm,splicing_connectors,red cable,0,20
+confirm,splicing_connectors,yellow cable,0,21
+fit,breakfast_box,almonds,46,273
+fit,breakfast_box,banana chips,27,128
+fit,breakfast_box,cereals,0,87
+fit,breakfast_box,orange,0,115
+fit,breakfast_box,peach,0,87
+fit,juice_bottle,banana juice,53,255
+fit,juice_bottle,cherry juice,12,109
+fit,juice_bottle,orange juice,0,84
+fit,juice_bottle,yellow sticker,0,168
+fit,pushpins,pushpins,26,1353
+fit,screw_bag,metal bolt,0,164
+fit,screw_bag,metal flat washer,12,277
+fit,screw_bag,metal hex nut,11,216
+fit,splicing_connectors,blue cable,0,34
+fit,splicing_connectors,red cable,0,25
+fit,splicing_connectors,yellow cable,0,31
+validation,breakfast_box,almonds,25,214
+validation,breakfast_box,banana chips,0,78
+validation,breakfast_box,cereals,0,62
+validation,breakfast_box,orange,0,80
+validation,breakfast_box,peach,0,62
+validation,juice_bottle,banana juice,10,170
+validation,juice_bottle,cherry juice,21,62
+validation,juice_bottle,orange juice,0,54
+validation,juice_bottle,yellow sticker,0,108
+validation,pushpins,pushpins,13,1010
+validation,screw_bag,metal bolt,0,111
+validation,screw_bag,metal flat washer,7,192
+validation,screw_bag,metal hex nut,0,138
+validation,splicing_connectors,blue cable,0,20
+validation,splicing_connectors,red cable,0,20
+validation,splicing_connectors,yellow cable,0,20
