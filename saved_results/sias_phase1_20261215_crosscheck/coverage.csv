@@ -1,0 +1,17 @@
+category,role,insufficient_references,ok
+breakfast_box,almonds,25,214
+breakfast_box,banana chips,0,78
+breakfast_box,cereals,0,62
+breakfast_box,orange,0,80
+breakfast_box,peach,0,62
+juice_bottle,banana juice,2,178
+juice_bottle,cherry juice,0,83
+juice_bottle,orange juice,0,54
+juice_bottle,yellow sticker,0,108
+pushpins,pushpins,13,1010
+screw_bag,metal bolt,0,111
+screw_bag,metal flat washer,6,193
+screw_bag,metal hex nut,0,138
+splicing_connectors,blue cable,0,20
+splicing_connectors,red cable,0,20
+splicing_connectors,yellow cable,0,20
